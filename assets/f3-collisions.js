@@ -9,6 +9,39 @@ const palette = {
   convexHull: 0xe3bf63,
   convexDecomposition: 0xc389bc,
 };
+
+// The renderer's wireframe index expands every triangle into six line
+// indices. BatchedMesh retains triangle offsets for each draw, so feeding
+// those offsets to the expanded index can connect unrelated shapes. Draw
+// the original triangles and select just their edges in the fragment shader.
+function collisionMaterial() {
+  const material = new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide,
+    roughness: 0.85,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  material.userData.overlay = { value: false };
+  material.onBeforeCompile = shader => {
+    shader.uniforms.f3Overlay = material.userData.overlay;
+    shader.vertexShader = "varying vec3 f3Bary;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      int corner = gl_VertexID % 3;
+      f3Bary = vec3(corner == 0, corner == 1, corner == 2);`,
+    );
+    shader.fragmentShader = "uniform bool f3Overlay;\nvarying vec3 f3Bary;\n" + shader.fragmentShader.replace(
+      "#include <clipping_planes_fragment>",
+      `#include <clipping_planes_fragment>
+      if (f3Overlay) {
+        vec3 edges = smoothstep(vec3(0.0), max(vec3(0.000001), fwidth(f3Bary)) * 0.95, f3Bary);
+        if (min(edges.x, min(edges.y, edges.z)) > 0.62) discard;
+      }`,
+    );
+  };
+  return material;
+}
+
 export async function loadColliders(base, identity, dynamicOwners, files = {}) {
   async function request(name) {
     const r = await fetch(new URL(files[name] || name, base));
@@ -54,16 +87,12 @@ export async function loadColliders(base, identity, dynamicOwners, files = {}) {
     g.deleteAttribute("uv");
     return g;
   });
-  const vertices = geometries.reduce(
-    (s, g) => s + g.attributes.position.count,
-    0,
-  );
   const indices = geometries.reduce((s, g) => s + g.index.count, 0);
   const mesh = new THREE.BatchedMesh(
     info.count,
-    vertices,
     indices,
-    new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.85 }),
+    0,
+    collisionMaterial(),
   );
   mesh.sortObjects = false;
   mesh.perObjectFrustumCulled = false;
@@ -76,8 +105,10 @@ export async function loadColliders(base, identity, dynamicOwners, files = {}) {
     new THREE.Color().setHSL((i * 0.618) % 1, 0.55, 0.52),
   );
   for (const [i, sh] of info.shapes.entries()) {
-    const g = geometries[i],
+    const g = geometries[i].toNonIndexed(),
       group = mesh.addGeometry(g);
+    geometries[i].dispose();
+    geometries[i] = null;
     g.dispose();
     const owners = uint(sh.owners),
       transforms = floats(sh.transforms);
@@ -102,10 +133,7 @@ export async function loadColliders(base, identity, dynamicOwners, files = {}) {
     style(mode, by, visible) {
       mesh.visible = mode === "col" || mode === "both";
       if (!mesh.visible) return;
-      mesh.material.wireframe = mode === "both";
-      mesh.material.polygonOffset = true;
-      mesh.material.polygonOffsetFactor = -1;
-      mesh.material.needsUpdate = true;
+      mesh.material.userData.overlay.value = mode === "both";
       for (const row of instances) {
         mesh.setVisibleAt(row.instance, visible(row.path));
         mesh.setColorAt(

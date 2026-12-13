@@ -8,6 +8,7 @@ const TYPES = { js: "application/javascript; charset=utf-8", json: "application/
 // Both member sites share the sign-in record, but have separate service workers.
 const subtaskSite = new URL(self.registration.scope).pathname === "/ominilab-subtasks/";
 const mainSite = new URL("/ominilab-status/", self.registration.scope);
+if (subtaskSite) importScripts("assets/f3-media.js");
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -34,6 +35,11 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   const rel = decodeURIComponent(url.pathname.slice(scope.pathname.length));
   if (!rel || rel.endsWith("/") || rel.endsWith(".enc") || PLAIN.test(rel)) return;
+  const native = subtaskSite && /^assets\/f3-native\/([a-f0-9]{64})\.mp4$/.exec(rel);
+  if (native) {
+    e.respondWith(memberVideo(rel, native[1], req.headers.get("range")));
+    return;
+  }
   e.respondWith(serve(rel, url.search).then((res) => ranged(res, req.headers.get("range"))));
 });
 
@@ -73,16 +79,18 @@ async function resolveMemberArchive(rel, key, plain) {
   const grasp = /^assets\/grasp-benchmark\/([A-Za-z0-9][A-Za-z0-9_.-]{0,180})$/.exec(rel);
   const f3Video = /^assets\/f3-studio\/(?:iodine_clock_c28|solgel_limn2o4|unit_print_return|tare_challenge_return)\/video\/[A-Za-z0-9_-]+\.mp4$/.test(rel);
   const name = grasp || /^assets\/vanguard\/solgel\/workflow\/(A8_81001_(?:paired_rgb|rgb_native_commands)\.zip)$/.exec(rel);
-  if (!name && !f3Video) return plain;
   const text = new TextDecoder().decode(plain);
-  const prefix = f3Video ? "OminiLab F3 video v1\n" : grasp ? "OminiLab grasp media v1\n" : "OminiLab solgel sample v1\n";
+  const memberPrefix = "OminiLab member file v1\n";
+  const member = text.startsWith(memberPrefix);
+  if (!member && !name && !f3Video) return plain;
+  const prefix = member ? memberPrefix : f3Video ? "OminiLab F3 video v1\n" : grasp ? "OminiLab grasp media v1\n" : "OminiLab solgel sample v1\n";
   if (!text.startsWith(prefix)) return plain;
   const rec = JSON.parse(text.slice(prefix.length));
   if (!/^[0-9a-f]{40}$/.test(rec.commit) || !/^[0-9a-f]{64}$/.test(rec.sha256) ||
-      !Number.isSafeInteger(rec.bytes) || rec.bytes <= 28 || rec.bytes > 95 * 1024 * 1024) {
+      !Number.isSafeInteger(rec.bytes) || rec.bytes <= 28 || rec.bytes > (member ? 100 : 95) * 1024 * 1024 || (member && !/^[0-9a-f]{40}$/.test(rec.oid))) {
     throw new Error("Invalid member archive record");
   }
-  const url = "https://raw.githubusercontent.com/asimfish/ominilab-status/" + rec.commit + "/" + (f3Video ? rel : name[1]) + ".enc";
+  const url = "https://raw.githubusercontent.com/asimfish/ominilab-status/" + rec.commit + "/" + (member ? (rec.at === "path" ? rel.split("/").map(encodeURIComponent).join("/") : rec.oid) : f3Video ? rel : name[1]) + ".enc";
   const response = await fetch(url, {credentials: "omit", redirect: "error", referrerPolicy: "no-referrer"});
   if (!response.ok || !response.body) throw new Error("Member archive unavailable");
   const reader = response.body.getReader();

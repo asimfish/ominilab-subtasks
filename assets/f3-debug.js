@@ -359,6 +359,12 @@ export async function mount(host, onPick, roomRelUrl = "assets/f3-room/", isCurr
     convexDecompCount: isV2 ? metadata.convex_decomposition_meshes || 0 : 7,
     display,
     locate,
+    attachMeasurements(group) {
+      if (disposed) return;
+      scene.add(group);
+      render();
+      return render;
+    },
     toggleRobot() {
       showRobot = !showRobot;
       applyLayers();

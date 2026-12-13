@@ -1,10 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="ol-build" content="3298a2ad"><meta name="robots" content="noindex, nofollow">
+<meta charset="utf-8"><meta name="ol-build" content="54843a88"><meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>子任务拆分系统 · OminiLab</title>
 <link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="assets/f3-experiments.css">
+<link rel="stylesheet" href="assets/f3-native.css">
 <script type="importmap">{"imports":{"three":"./assets/vendor/three/three.module.min.js","three/addons/":"./assets/vendor/three/addons/"}}</script>
 </head>
 <body class="f3">
@@ -13,23 +14,127 @@
 <div class="desk" id="desk" hidden>
 <aside class="rail">
 <label for="experiment">完整实验</label><select id="experiment"></select>
-<nav aria-label="实验范围"><button id="whole" type="button">完整实验</button><h2>子场景</h2><div id="stages"></div></nav>
+<nav aria-label="实验范围">
+  <button type="button" id="rail-capture" hidden>执行子任务</button>
+  <button id="whole" type="button">完整实验</button>
+  <div id="n-cells" role="group" aria-label="可直接加载的采集子场景" hidden></div>
+  <h2 id="rail-sections">子场景</h2><div id="stages"></div>
+</nav>
 <div class="rail-foot"><b id="rail-room">FR3 称量工位</b><span id="rail-tier">Isaac Sim 5.1 · 固定大场景</span></div>
 </aside>
 <main>
 <div class="crumb"><a href="/ominilab-status/tasklib.html">实验库</a><span>/</span><a id="run"></a><span>/</span><button id="parent-exp">完整实验</button><span>/</span><span id="crumb-scope"></span></div>
 <div class="heading"><div><h1 id="title"></h1><p id="goal"></p></div><a id="rerun" class="action" href="https://github.com/asimfish/ominilab-status-src/issues/new?template=f3-collection.yml">申请原生重跑 ↗</a></div>
-<div class="quick-views"><button id="exec-jump" hidden>按编排执行子任务采集 ↓</button><button id="gallery-jump">查看子场景视频 ↓</button><button id="training-jump" hidden>训练工位与并行实测 ↓</button><button id="verify-jump" hidden>查看冷启动验收 ↓</button><button id="full-debug">完整场景 3D 调试 ↗</button></div>
+<div class="native-nav" id="native-nav" role="group" aria-label="拆分系统视图" hidden>
+  <button type="button" data-page="capture">子任务采集</button>
+  <button type="button" data-page="workflow">完整实验与阶段</button>
+  <button type="button" data-page="benchmark">并行实测</button>
+  <button type="button" id="native-link" class="n-link">复制当前链接</button>
+</div>
+<section class="execution-panel panel" id="executions" aria-labelledby="exec-title" hidden>
+  <div class="panel-head"><div class="n-actions"><h2 id="exec-title">选择执行子任务</h2><button class="n-link" id="n-locate" type="button" aria-controls="n-grouping">分组总览 ↓</button></div><span id="exec-count"></span></div>
+  <div class="exec-select"><select id="exec-task" aria-labelledby="exec-title"></select><label class="exec-filter"><input type="checkbox" id="exec-recorded"> 只看有采集数据的任务</label><a id="exec-plan" target="_blank" rel="noopener">打开编排任务 ↗</a></div>
+  <div id="native-review" hidden>
+    <div class="n-review-head">
+      <div id="n-review-label"><div class="n-kicker" id="n-kicker"></div><h2 id="n-title"></h2></div>
+      <div id="n-routes"></div>
+      <div class="n-actions" id="n-actions"></div>
+    </div>
+    <div id="n-recording" hidden>
+      <div class="n-picker">
+        <div class="native-choice" id="n-kind" role="group" aria-label="选择数据来源"></div>
+        <label id="n-take-label"><span id="n-take-name"></span><select id="n-take"></select></label>
+        <div class="native-choice" id="n-side" role="group" aria-label="选择采集场景"></div>
+      </div>
+      <div class="n-player-grid">
+        <div id="n-deck">
+          <div id="n-screen">
+            <figure data-slot="full"><figcaption>完整场景</figcaption><video id="n-full" playsinline muted preload="none" aria-label="完整场景原生视频"></video></figure>
+            <figure data-slot="subscene"><figcaption>子场景</figcaption><video id="n-subscene" playsinline muted preload="none" aria-label="子场景原生视频"></video></figure>
+          </div>
+          <div id="n-three" hidden tabindex="0" aria-label="当前采集的三维检查视图"></div>
+          <p id="n-buffer" role="status" hidden></p>
+          <div id="n-controls">
+            <button type="button" id="n-toggle" aria-label="播放视频">播放</button>
+            <button type="button" id="n-minus" aria-label="上一采样帧" title="上一采样帧">‹</button>
+            <button type="button" id="n-plus" aria-label="下一采样帧" title="下一采样帧">›</button>
+            <input type="range" min="0" step="1" value="0" id="n-scrub" aria-label="按采集帧定位">
+            <output id="n-time" for="n-scrub"></output>
+            <select id="n-rate" aria-label="原生视频播放速度"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+            <button type="button" id="n-fs" aria-label="全屏播放">全屏</button>
+          </div>
+        </div>
+        <aside class="n-evidence" aria-label="采集回执" id="n-evidence"></aside>
+      </div>
+      <div id="n-layers" hidden>
+        <label>调试图层 <select id="n-layer"><option value="model">视觉</option><option value="both">视觉与碰撞</option><option value="col">仅碰撞</option><option value="active">可调部件</option></select></label>
+        <label>着色 <select id="n-colors"><option value="type">碰撞形状</option><option value="part">部件</option></select></label>
+        <label id="n-sample-label">采集视野 <select id="n-samples" aria-label="显示标定相机与实测深度点"><option value="off">关闭</option></select></label>
+        <button id="n-focus" type="button">当前工位</button><button id="n-room" type="button">全景</button>
+        <button id="n-robot" type="button" aria-pressed="true">机器人</button><button id="n-shell" type="button" aria-pressed="false">外墙</button><button id="n-trail" type="button" aria-pressed="true">轨迹</button>
+        <select id="n-class" aria-label="按保留原因筛选对象"></select>
+        <select id="n-object" aria-label="搜索场景对象"></select>
+        <label>关节试调 <select id="n-joint"></select></label><input type="range" id="n-value" step=".001" aria-label="试调关节角"><output id="n-angle" for="n-value"></output>
+        <button type="button" id="n-reset">回到记录姿态</button>
+        <p id="n-sample-note" role="status" hidden></p>
+        <p id="n-picked" role="status"></p>
+        <div id="n-policy" hidden></div>
+      </div>
+      <div id="n-views" role="group" aria-label="原生七机位"></div>
+      <div id="n-motion" hidden></div>
+      <div id="n-snapshot" hidden></div>
+      <div id="n-files"></div>
+      <p class="n-source-note" id="n-source-note"></p>
+    </div>
+    <div id="n-footprint"></div>
+    <details id="n-grouping"><summary>查看本实验的复用分组与采集状态</summary><div id="n-matrix"></div></details>
+  </div>
+  <p id="exec-criterion"></p><p id="exec-binding"></p><div id="exec-clips" class="quick-views"></div><div class="quick-views"><button type="button" id="exec-definition">导出本项执行定义</button><span id="exec-native-data"></span></div>
+  <div id="exec-scope" hidden><div class="quick-views"><button type="button" id="exec-debug">调试此采集范围 3D</button><a id="exec-usd">下载独立场景 USD</a><a id="exec-scope-sample" hidden>下载此场景的七路采集样本</a></div><p id="exec-geometry"></p><details><summary>按已记录轨迹重渲染七路观测</summary><p>解压工位 USD 包到 <code>cell/</code>，将上方对应的源轨迹 ZIP 放在 <code>stages/</code>。在包含采集器的工程根目录执行，输出含原始状态、七路 RGB、深度和逐帧外参。</p><a id="exec-collector">下载采集器与相机规范</a><pre id="exec-command" tabindex="0"></pre><div id="exec-batch" hidden></div></details></div>
+  <details id="exec-legacy"><summary>历史合成预览、旧版数据和短测</summary>
+  <div id="exec-media" class="exec-media" hidden>
+    <figure><video aria-labelledby="exec-video-label" id="exec-video" controls playsinline preload="none"></video><figcaption id="exec-video-label"></figcaption></figure>
+    <div class="exec-downloads" id="exec-expert-downloads"><h3>任务训练数据</h3>
+      <a id="exec-entry">下载入口观测（七机位、地图与柜位）</a>
+      <a id="exec-expert">下载 10 Hz 专家轨迹索引</a>
+      <details><summary>下载专家轨迹各分卷</summary><div class="quick-views" id="exec-parts"></div></details>
+      <a id="exec-replay">下载抽样复核帧</a><a id="exec-raw">下载独立动作回放与标定</a>
+    </div>
+    <div class="exec-downloads" id="exec-curve-downloads" hidden><h3>所选任务的七路数据</h3><p>每秒采样一次，另保留每个源片段的起止时刻。分卷含 RGB、径向深度、相机外参及 120 Hz 源状态。</p><p id="exec-curve-quality"></p><div class="quick-views" id="exec-curve-parts"></div></div>
+  </div>
+  <details id="exec-bench"><summary>旧版七路短测</summary>
+    <p id="exec-protocol"></p><p id="exec-capacity"></p>
+    <div class="table-wrap"><table><thead><tr><th>采集场景</th><th>并行环境</th><th>峰值显存 MiB</th><th>渲染回读（七视图组/秒）</th><th>含写盘（七视图组/秒）</th><th>原始数据</th></tr></thead><tbody id="exec-results"></tbody></table></div>
+    <p id="exec-fidelity"></p>
+    <div class="quick-views"><a id="exec-proof">下载实测与采集器</a><a href="/ominilab-status/datasets.html#inputs" target="_blank" rel="noopener">相机规范 ↗</a></div>
+  </details>
+  </details>
+</section>
+<section hidden id="native-benchmark" aria-label="完整场景与子场景的配对实测"></section>
+<div id="workflow">
+<div class="quick-views"><button id="exec-jump" hidden>按编排执行子任务采集 ↓</button><button id="gallery-jump">查看阶段视频 ↓</button><button id="training-jump" hidden>历史工位与单相机测试 ↓</button><button id="verify-jump" hidden>查看冷启动验收 ↓</button><button id="full-debug">完整场景 3D 调试 ↗</button></div>
 <div class="stats" id="metrics"></div>
 <section class="sequence" aria-label="子场景在完整实验中的位置"><div><h2>完整实验时间线</h2><output id="scope-time"></output></div><nav id="sequence" aria-label="按原生时长选择子场景"></nav></section>
 <div class="workspace">
 <section class="monitor panel" aria-label="场景查看与调试">
-<div class="panel-head"><h2 id="monitor-title">完整实验</h2><div class="switch" aria-label="查看模式"><button id="film" type="button">视频</button><button id="replay" type="button">逐帧</button><button id="debug" type="button">在线 3D 调试</button></div></div>
+<div class="panel-head"><h2 id="monitor-title">完整实验</h2><div class="switch" aria-label="查看模式"><button id="film" type="button">视频</button><button id="replay" type="button">历史帧</button><button id="debug" type="button">在线 3D 调试</button></div></div>
 <div class="viewport" id="viewport">
 <video id="clip" controls playsinline preload="metadata" aria-label="所选实验或子场景的视频"></video><canvas id="picture" hidden width="400" height="300" aria-label="当前原生相机画面"></canvas><div id="filmstrip" aria-label="同帧其他机位"></div><div id="world" hidden></div>
 <div class="view-label" id="view-label"></div><div class="scope-label" id="view-scope"></div><div id="view-error" role="status" hidden></div>
 </div>
+<div id="rtx-switch" class="native-controls" hidden>
+  <span class="native-source">Isaac Sim · RTX</span>
+  <div class="native-choice" role="group" aria-label="阶段视频机位"><button type="button" data-rtx="inspection">跟随视角</button><button type="button" data-rtx="robot_head_front">头部前视</button><button type="button" data-rtx="archive">历史预览</button></div>
+  <span id="rtx-chapter"></span>
+</div>
+<div id="rtx-position" hidden>
+  <button type="button" id="rtx-prev" aria-label="上一阶段">‹</button>
+  <input id="rtx-seek" type="range" aria-label="在完整实验中定位" min="0" step="0.01">
+  <output id="rtx-time" for="rtx-seek"></output>
+  <button type="button" id="rtx-next" aria-label="下一阶段">›</button>
+</div>
 <div id="clip-info"><div><b id="clip-name"></b><span id="clip-caption"></span></div><a id="clip-save" download>下载 MP4 ↓</a></div>
+<div id="rtx-related" class="n-route" aria-label="本阶段的子任务" hidden></div>
 <div class="view-choices" id="cameras" aria-label="相机选择"></div>
 <div id="world-tools" hidden>
 <div class="view-choices"><label for="layer">显示</label><select id="layer"><option value="model">模型</option><option value="active">可调部件</option><option value="both">模型＋碰撞</option><option value="col">仅碰撞</option></select><select id="col-color" aria-label="碰撞体着色" disabled><option value="type">按形状着色</option><option value="part">按部件着色</option></select><button id="robot" aria-pressed="true">机器人</button><button id="shell" aria-pressed="false">外墙与顶棚</button><button id="path-toggle" aria-pressed="true">样品轨迹</button></div>
@@ -46,30 +151,9 @@
 <div class="break"><label for="breakpoint">运行至任务断点</label><select id="breakpoint"></select><button id="go-break">运行至断点</button><p id="break-status" role="status"></p></div>
 </div></section>
 </div>
-<section class="execution-panel panel" id="executions" aria-labelledby="exec-title" hidden>
-  <div class="panel-head"><h2 id="exec-title">执行子任务采集</h2><span id="exec-count"></span></div>
-  <div class="exec-select"><div><div class="exec-filter"><label for="exec-task">编排执行子任务</label><label><input type="checkbox" id="exec-recorded"> 只看已采集任务</label></div><select id="exec-task"></select></div><a id="exec-plan" target="_blank" rel="noopener">打开编排任务 ↗</a></div>
-  <p id="exec-criterion"></p><p id="exec-binding"></p><div id="exec-clips" class="quick-views"></div><div class="quick-views"><button type="button" id="exec-definition">导出本项执行定义</button><span id="exec-native-data"></span></div>
-  <div id="exec-scope" hidden><div class="quick-views"><button type="button" id="exec-debug">调试此采集范围 3D</button><a id="exec-usd">下载独立场景 USD</a><a id="exec-scope-sample" hidden>下载此场景的七路采集样本</a></div><p id="exec-geometry"></p><details><summary>采集所选任务的七路训练观测</summary><p>解压独立 USD 包到 <code>cell/</code>，将上方对应的源轨迹 ZIP 放在 <code>stages/</code>。在包含采集器的工程根目录执行，输出含原始状态、七路 RGB、深度和逐帧外参。</p><a id="exec-collector">下载采集器与相机规范</a><pre id="exec-command" tabindex="0"></pre></details></div>
-  <div id="exec-media" class="exec-media" hidden>
-    <figure><video aria-labelledby="exec-video-label" id="exec-video" controls playsinline preload="none"></video><figcaption id="exec-video-label"></figcaption></figure>
-    <div class="exec-downloads" id="exec-expert-downloads"><h3>任务训练数据</h3>
-      <a id="exec-entry">下载入口观测（七机位、地图与柜位）</a>
-      <a id="exec-expert">下载 10 Hz 专家轨迹索引</a>
-      <details><summary>下载专家轨迹各分卷</summary><div class="quick-views" id="exec-parts"></div></details>
-      <a id="exec-replay">下载抽样复核帧</a><a id="exec-raw">下载独立动作回放与标定</a>
-    </div>
-    <div class="exec-downloads" id="exec-curve-downloads" hidden><h3>所选任务的七路数据</h3><p>每秒采样一次，另保留每个源片段的起止时刻。分卷含 RGB、径向深度、相机外参及 120 Hz 源状态。</p><p id="exec-curve-quality"></p><div class="quick-views" id="exec-curve-parts"></div></div>
-  </div>
-  <details open id="exec-bench"><summary>七路同步采集实测</summary>
-    <p id="exec-protocol"></p><p id="exec-capacity"></p>
-    <div class="table-wrap"><table><thead><tr><th>采集场景</th><th>并行环境</th><th>峰值显存 MiB</th><th>渲染回读（七视图组/秒）</th><th>含写盘（七视图组/秒）</th><th>原始数据</th></tr></thead><tbody id="exec-results"></tbody></table></div>
-    <p id="exec-fidelity"></p>
-    <div class="quick-views"><a id="exec-proof">下载实测与采集器</a><a href="/ominilab-status/datasets.html#inputs" target="_blank" rel="noopener">相机规范 ↗</a></div>
-  </details>
-</section>
-<section class="training-workcells panel" id="training" aria-labelledby="training-title" hidden>
-  <div class="panel-head"><h2 id="training-title">历史轨迹与共享工位</h2><span id="training-count"></span></div>
+<details class="training-workcells panel" id="training" aria-labelledby="training-title" hidden>
+  <summary class="panel-head"><span id="training-title">历史工位与单相机测试</span><span id="training-count"></span></summary>
+  <p>这里保留早期按工位划分的采集范围和单相机记录。查看本次拆分请选「子任务采集」，七机位结果见「并行实测」。</p>
   <div class="training-grid">
     <div><label for="training-cell">共享场景</label><select id="training-cell"></select></div>
     <div><label for="training-task">使用此场景的历史执行片段</label><select id="training-task"></select></div>
@@ -91,12 +175,13 @@
   </section>
   <div class="table-wrap"><table><thead><tr><th>采集场景</th><th>并行环境</th><th>进程峰值显存</th><th>首帧 / 秒</th><th>动作步 / 秒</th><th>渲染读回帧 / 秒</th><th>端到端 RGB-D 帧 / 秒</th><th>原始数据</th></tr></thead><tbody id="training-runs"></tbody></table></div>
   <p id="training-coverage"></p><details class="training-sample"><summary id="training-film-title">回看双环境实采 RGB-D</summary><video id="training-film" controls playsinline preload="none"></video><p>每行对应一个环境。左侧为头部 RGB，右侧为 0–2 米深度。按每秒 2 帧慢放，画面上方标注任务和物理步。</p></details><a id="training-evidence" class="link-button">下载对照数据与显存采样 ↓</a>
-</section>
-<section class="scene-library" aria-labelledby="gallery-title"><div class="library-head"><h2 id="gallery-title">子场景视频</h2><span id="gallery-count"></span></div><div id="scene-gallery"></div></section>
+</details>
+<section class="scene-library" aria-labelledby="gallery-title"><div class="library-head"><h2 id="gallery-title">阶段与子场景视频</h2><span id="gallery-count"></span></div><div id="scene-gallery"></div></section>
 <section class="verify" id="verify" aria-labelledby="verify-title" hidden><div class="library-head"><h2 id="verify-title">冷启动验收</h2><div id="verify-count" class="vcounts"></div></div><p id="verify-method" class="verify-method"></p><div id="verify-notes" class="verify-notes"></div><div class="verify-links"><button id="verify-export" class="link-button" type="button">导出验收明细 JSON ↓</button><a id="warm-download" class="link-button" hidden>下载热启动配方包 ↓</a></div><div id="verify-detail" class="panel verify-detail" hidden></div><div class="panel verify-panel" id="verify-table"><div class="table-wrap"><table><thead><tr><th>子场景</th><th>方式</th><th>结论</th><th>执行行</th><th>入口还原</th><th>出口底盘</th><th>物体出口最大</th><th>说明</th></tr></thead><tbody id="verify-rows"></tbody></table></div></div></section>
 <div class="lower"><section class="panel task-panel"><div class="panel-head"><h2 id="task-title">任务序列</h2><span id="task-total"></span></div><div class="table-wrap"><table><thead><tr><th>任务</th><th>时段 / s</th><th>记录</th><th>帧组</th></tr></thead><tbody id="tasks"></tbody></table></div></section>
 <section class="panel data-panel"><div class="panel-head"><h2>所选数据</h2></div><div class="data-body"><h3 id="data-title"></h3><p id="data-note"></p><a class="action primary" id="download">下载数据 ZIP ↓</a><a id="atomic-download" hidden></a><a id="workcell-download" hidden>下载独立 USD 场景 ↓</a><details id="workcell-sample" hidden><summary>查看独立场景新采三机位</summary><video id="workcell-preview" controls playsinline preload="auto" style="width:100%"></video><p>头部、Arm0 腕部、Arm1 腕部同步采样 · 几何色与米制深度。视频按采样顺序播放。</p><a id="sensor-download" hidden>下载 RGB、深度与同步状态 ↓</a></details><button id="export-trace" class="scope-debug">导出此范围的调试数据 JSON ↓</button><button id="scope-debug" class="scope-debug">在完整场景中调试此段 ↗</button><button id="locate" class="scope-debug" hidden>在完整实验中定位此帧 ↗</button><a id="receipt">查看实验回执 ↗</a><a id="job">查看采集作业 ↗</a><a id="share" href="#">当前视图链接 ↗</a><details><summary>当前任务的请求与验收</summary><pre id="proof"></pre></details></div></section></div>
+</div>
 <footer><span>OminiLab · 原生实验数据</span><a href="https://github.com/asimfish/ominilab-status-src/issues?q=is%3Aissue+label%3Af3-native-collection">采集队列 ↗</a> <a href="https://github.com/asimfish/ominilab-status-src/releases/tag/f3-phase011-reference-20261104">历史对照 ↗</a></footer>
 </main></div>
-<script src="secure.js" data-load="assets/f3-experiments.js"></script>
+<script src="secure.js" data-load="assets/f3-native.js assets/f3-experiments.js"></script>
 </body></html>

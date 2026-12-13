@@ -49,7 +49,32 @@
   }
   window.OL_SIGNOUT = signOut;
 
+  function enableMemberDownloads() {
+    var scope = new URL("./", me.src);
+    document.addEventListener("click", async function (event) {
+      var link = event.target.closest && event.target.closest("a[download][href]");
+      if (!link || event.defaultPrevented || event.button !== 0) return;
+      var url = new URL(link.href);
+      if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname) || url.protocol === "blob:") return;
+      event.preventDefault();
+      try {
+        var response = await fetch(url.href);
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        var file = document.createElement("a");
+        file.href = URL.createObjectURL(await response.blob());
+        file.download = link.download || decodeURIComponent(url.pathname.split("/").pop());
+        document.body.appendChild(file);
+        file.click();
+        file.remove();
+        setTimeout(function () { URL.revokeObjectURL(file.href); }, 60000);
+      } catch (err) {
+        window.alert("下载失败（" + err.message + "）。请重新打开文件链接。");
+      }
+    });
+  }
+
   function addSignOut() {
+    enableMemberDownloads();
     var host = document.querySelector(".top-right");
     if (!host || document.getElementById("signOut")) return;
     var b = document.createElement("button");

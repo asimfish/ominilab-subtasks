@@ -153,6 +153,73 @@
     edited = {};
   const images = new Map();
   const clip = $("clip");
+  let playingChapter = null, requestedSeconds = null;
+  const review = window.F3Review({
+    save: push => { if (exp && scope) address(push); },
+    pause: () => stop(),
+    enterFlow() {
+      if (!data || !scope) return;
+      selectMedia(ix);
+      if (mode === "video") seekClip();
+      review.movieUI(mode, scope, playingChapter, data.frames[ix].t);
+      requestAnimationFrame(fitSequence);
+    },
+    pick(id) {
+      const select = $("exec-task");
+      if (![...select.options].some(o => o.value === id)) {
+        $("exec-recorded").checked = false;
+        $("exec-recorded").onchange();
+      }
+      if ([...select.options].some(o => o.value === id)) {
+        select.value = id;
+        select.onchange();
+      }
+    },
+    changeRig(spec) { showExecution(false, spec); },
+    refreshLinks() {
+      if (!data || !scope) return;
+      const t = requestedSeconds ?? (playingChapter && clip.readyState && clipKey === clip.currentSrc ?
+        playingChapter.start + clip.currentTime : data.frames[ix].t);
+      review.movieUI(mode,scope,playingChapter,t);
+    },
+    captureFromStage(execution,take,at) {
+      const native = new URLSearchParams({panel:"capture",source:"replay",side:"subscene",take,at});
+      selectExperiment(exp.id, {execution,native}, true).then(() =>
+        $("native-nav").scrollIntoView({block:"start"}));
+    },
+    parent(execution, sample, index, debug = false) {
+      const tick = sample.ticks[index];
+      const target = review.parentPosition(execution, sample, tick);
+      const candidates = data.tasks.filter(t => execution.model.tasks.includes(t.id) && (!target || target.id===t.scene));
+      const active = candidates.find(t => t.first_tick <= tick && tick <= t.last_tick) || candidates[0];
+      if (!active) return;
+      const frames = data.frames.slice(active.start, active.start + active.count);
+      const closest = frames.reduce((a,b) => Math.abs(tick-a.tick) <= Math.abs(tick-b.tick) ? a : b);
+      selectScene(active.scene, data.frames.indexOf(closest), true, debug ? "debug" : "video");
+      if (!debug && target && playingChapter?.id===target.id) {
+        seekClip(target.seconds);
+        review.movieUI(mode,scope,playingChapter,target.seconds);
+        address();
+      }
+      $("monitor-title").scrollIntoView({block:"start"});
+    },
+    trial(id, execution, take, rig) {
+      const native = new URLSearchParams({panel:"capture",source:"physical",side:"pair"});
+      if (take) native.set("take",take);
+      if (rig === "3.2") native.set("rig", rig);
+      selectExperiment(id, {execution, native}, true).then(() =>
+        $("native-nav").scrollIntoView({block:"start"}));
+    },
+    switchChapter() {
+      const resume = !clip.paused;
+      const seconds = (playingChapter?.start ?? data.frames[start].t) + clip.currentTime;
+      selectMedia(ix);
+      seekClip(seconds);
+      if (resume) playClip();
+    },
+    seekOverview(seconds) { overviewTime(seconds); },
+    adjacent(delta) { shiftChapter(delta, !clip.paused); }
+  });
   const embedded =
     parent !== window &&
     new URLSearchParams(location.search).get("panel") === "1";
@@ -191,7 +258,7 @@
       poster.className = "poster";
       poster.setAttribute("aria-label", "播放视频 · " + scene.title);
       const img = node("img", undefined, poster);
-      img.src = mediaUrl(media.poster);
+      img.src = review.poster(scene.id) || mediaUrl(media.poster);
       img.alt = "";
       img.loading = "lazy";
       node(
@@ -428,7 +495,7 @@
       if (sv.hung) node("small", hungNote(sv), why);
     });
   }
-  function selectMedia() {
+  function selectMedia(frame = ix) {
     const m = videos.scopes[scope];
     const label =
       scope === "all" ? "完整实验" : stages[scope] || scopeScene().title;
@@ -451,21 +518,71 @@
     } else {
       $("picture").setAttribute("aria-label", "所选实验的当前画面");
     }
+    playingChapter = review.chapter(scope, frame);
+    requestedSeconds = null;
     $("clip-save").href = mediaUrl(m.file);
     $("clip-save").download = exp.id + "-" + scope + ".mp4";
     for (const card of $("scene-gallery").children)
       card.setAttribute("aria-current", String(card.dataset.scene === scope));
+    if (playingChapter) {
+      const sc = exp.scenes.find(s => s.id === playingChapter.id);
+      const recording = playingChapter.clip;
+      $("clip-name").textContent = sceneShort(sc) + " · 原始轨迹重渲染";
+      $("clip-caption").textContent = "Isaac Sim 5.1 · RTX　" + recording.width + " × " + recording.height +
+        "　" + playingChapter.fps.toFixed(1) + " fps · 按记录位姿播放，非本次重新执行";
+      $("clip-save").href = playingChapter.url;
+      $("clip-save").download = exp.id + "-" + sc.id + "-" + playingChapter.axis + ".mp4";
+    }
+    $("clip-save").textContent = playingChapter && scope === "all" ? "下载本阶段 MP4 ↓" : "下载 MP4 ↓";
+    review.movieUI(mode, scope, playingChapter, data.frames[frame]?.t || 0);
+    if (review.activePage !== "workflow") {
+      clip.pause();
+      clip.removeAttribute("src");
+      clip.removeAttribute("poster");
+      clipKey = null;
+      return;
+    }
     if (clipKey === $("clip-save").href) return;
     clipKey = $("clip-save").href;
-    clip.poster = mediaUrl(m.poster);
+    clip.poster = playingChapter?.clip.poster || mediaUrl(m.poster);
     clip.src = clipKey;
     clip.load();
   }
-  function seekClip() {
+  function seekClip(seconds) {
+    if (!data || review.activePage !== "workflow") return;
+    if (review.chapter(scope, ix)?.id !== playingChapter?.id) selectMedia(ix);
+    if (Number.isFinite(seconds)) requestedSeconds = seconds;
     if (!clip.readyState || clip.currentSrc !== clipKey) return;
-    const t = Math.max(0, data.frames[ix].t - data.frames[start].t);
+    const at = requestedSeconds ?? data.frames[ix].t;
+    requestedSeconds = null;
+    const t = Math.min(Math.max(0, clip.duration - .01), Math.max(0, at - (playingChapter?.start ?? data.frames[start].t)));
     if (Math.abs(clip.currentTime - t) > 0.002) clip.currentTime = t;
+    review.movieUI(mode,scope,playingChapter,at);
   }
+  function overviewTime(seconds) {
+    if (scope !== "all" || !playingChapter || !data) return;
+    const resume = !clip.paused;
+    let next = data.frames.findIndex(f => f.t > seconds + .00055);
+    ix = next === -1 ? end : Math.max(start,next - 1);
+    edited = {};
+    seekClip(seconds);
+    draw();
+    if (resume && clip.paused) playClip();
+  }
+  function shiftChapter(delta, play) {
+    if (mode !== "video" || !playingChapter || scope !== "all") return;
+    const pos = exp.scenes.findIndex(s => s.id === playingChapter.id);
+    const next = exp.scenes[pos + delta];
+    if (!next) return;
+    ix = data.tasks.find(t => t.scene === next.id).start;
+    edited = {};
+    selectMedia(ix);
+    seekClip();
+    draw();
+    address();
+    if (play) playClip();
+  }
+  clip.addEventListener("ended", () => shiftChapter(1, true));
   function followVideo() {
     if (
       mode !== "video" ||
@@ -474,7 +591,8 @@
       clip.currentSrc !== clipKey
     )
       return;
-    const t = clip.currentTime + data.frames[start].t + 0.00055;
+    const t = clip.currentTime + (playingChapter?.start ?? data.frames[start].t) + 0.00055;
+    review.movieUI(mode,scope,playingChapter,t);
     let lo = start,
       hi = end;
     while (lo < hi) {
@@ -552,14 +670,17 @@
     const first=data.tasks.find(t=>t.id===shape.tasks[0]);
     selectScene(first.scene, Number.isInteger(frame)?frame:first.start, push, "debug", true, shape);
   }
-  function showExecution() {
+  function showExecution(initial = false, switchTo = null) {
     const pick = $("exec-task"), plan = executionPlan;
     const row = plan.rows.find(x => x.id === pick.value);
     if (!row) return;
     executionItem = row.id; executionGeometry = null;
     const ref = plan.reference.find(x => x.id === row.id);
     const binding = sameDefinition(ref,row) && plan.bindings[row.id];
-    const shape = binding && plan.models[row.id];
+    const historical = plan.legacyModels[row.id];
+    review.render(row, binding, initial, switchTo);
+    const activeModel = review.time.execution;
+    const shape = binding && (activeModel?.model || plan.models[row.id]);
     const archives = binding ? exp.scenes.filter(sc=>sc.tasks.some(t=>binding.native.includes(t.id))) : [];
     $("exec-plan").href = "/ominilab-status/orchestration.html#portfolio/"+encodeURIComponent(plan.code)+"/hierarchy/"+encodeURIComponent(row.owner)+"/"+encodeURIComponent(row.id);
     $("exec-criterion").textContent = "验收条件 · " + row.success;
@@ -569,7 +690,17 @@
         sourceArchives:archives.map(sc=>({scene:sc.id,url:sc.download})),
         coverage:binding?.note||null, capture:shape ? {nativeTasks:shape.captureTasks,
           sceneSHA256:shape.usd_sha256,portableUSD:shape.download,manifest:shape.manifest} : null};
-      if(shape?.capture) {
+      if (review.isMeasured(row.id)) {
+        const take = review.time.selected;
+        record.capture.cameraVersion = activeModel.camera_version;
+        record.capture.cameraSHA256 = activeModel.camera_hash;
+        record.capture.observations = {
+          source:take.seed ? "physical" : "recorded trajectory",
+          firstTick:take.ticks[0],lastTick:take.ticks.at(-1),cameraHz:take.fps,
+          key:take.key,seed:take.seed,action:take.task,timed:take.timed,full:take.full.zip,crop:take.subscene.zip,replay:take.parts,
+          videoFrames:take.ticks.length,sourceCode:review.proof
+        };
+      } else if(shape?.capture) {
         const cap=shape.capture;
         record.capture.observations={nativeHz:120,sampleIntervalRows:cap.stride,frames:cap.frames,
           sourceTasks:cap.nativeTasks,archives:cap.raw,preview:cap.preview,fullRoomComparison:cap.quality};
@@ -598,23 +729,48 @@
       $("exec-geometry").textContent = "可渲染几何 "+shape.fullVisual.toLocaleString()+" → "+shape.visual.toLocaleString()+" 件，活动碰撞形状 "+shape.fullColliders.toLocaleString()+" → "+shape.colliders.toLocaleString()+" 个。"+shape.coverage;
       $("exec-usd").href=shape.download;
       const collector=$("exec-collector");
-      collector.hidden=!plan.benchmark?.report;
-      if(!collector.hidden)collector.href=plan.benchmark.report;
+      const code = review.proof?.url || plan.benchmark?.report;
+      collector.hidden=!code;
+      if (code) collector.href=code;
       $("exec-command").textContent=["python ag1_v12_render/pro6000_rtx_launch.py --gpu 0",
         "--target-script f3_atomic/complex/scout_execution_views.py --",
         "cell/models/"+shape.portableModel,"stages/","cell/workcells/"+shape.manifest,
         "data_standard/efe_pioneer_build/work_v3/render/CAMERAS_chem_v31.json",
         "captured/"+row.id,"--tasks",...shape.captureTasks,"--gpu 0 --rig-scale 1 --replay-every 12"].join(" ");
+      const batch=$("exec-batch");
+      batch.replaceChildren();
+      batch.hidden=!review.isMeasured(row.id);
+      if (!batch.hidden) {
+        const command = names => ["python f3_atomic/complex/collect_workcell.py","cell","stages",
+          "captured/"+names.join("-"),"--tasks",...names,"--gpu","0","--run"].join(" ");
+        $("exec-command").textContent=command([row.id]);
+        const peers=activeModel.members.filter(id=>review.isMeasured(id));
+        if (peers.length>1) {
+          node("p","需要这个子场景内的全部 "+peers.length+" 项时，把各项源轨迹包放入同一目录。下方命令会复用一次场景加载。",batch);
+          node("pre",command(peers),batch).tabIndex=0;
+        }
+        node("p","省略 --run 可先检查输入与任务对应。重渲染保留历史姿态与七路观测，不生成新的物理验收结果。",batch);
+      } else {
+        $("exec-command").textContent=$("exec-command").textContent.replace("data_standard/efe_pioneer_build/work_v3/render/","./");
+      }
       const sample=$("exec-scope-sample");
       sample.hidden=!shape.sample;
       if(shape.sample){sample.href=shape.sample;sample.textContent="下载此场景的七路样本 · "+shape.sampleTask;}else sample.removeAttribute("href");
       $("exec-debug").onclick=()=>{
+        if (activeModel) {
+          review.debugScope();
+          $("n-three").scrollIntoView({block:"center"});
+          return;
+        }
         openExecutionScope(shape,null,true);
         $("world").scrollIntoView({block:"center"});
       };
     }
-    const bench = row.id===plan.featured && shape && plan.benchmark;
-    const curve = shape && shape.capture;
+    const bench = row.id===plan.legacyFeatured && shape && plan.benchmark;
+    const curve = binding && historical?.capture;
+    $("exec-legacy").hidden=!(bench || curve);
+    $("exec-legacy").open=false;
+    $("exec-video").pause();
     $("exec-media").hidden=!(bench || curve);
     $("exec-bench").hidden=$("exec-expert-downloads").hidden=!bench;
     $("exec-curve-downloads").hidden=!curve;
@@ -653,13 +809,15 @@
     const epoch=++executionEpoch;
     executionItem=null;executionGeometry=null;executionPlan=null;
     const panel=$("executions"), jump=$("exec-jump");
-    panel.hidden=jump.hidden=!["iodine_clock_c28","solgel_limn2o4"].includes(exp.id);
-    if (panel.hidden) { $("exec-video").pause(); return; }
+    const supported = review.enabled;
+    jump.hidden = !supported;
+    panel.hidden = !supported || review.activePage!=="capture";
+    if (!supported) { $("exec-video").pause(); return; }
     const id=exp.id, select=$("exec-task");
     select.replaceChildren();select.disabled=true;
     $("exec-count").textContent="正在读取编排目录";
     jump.textContent="按编排执行子任务采集 ↓";
-    jump.onclick=()=>scrollToWorkspacePanel(panel);
+    jump.onclick=()=>review.setPage("capture",true,true);
     try {
       if (!executionLibrary) executionLibrary=json("data/f3-execution-training.json").catch(e=>{executionLibrary=null;throw e;});
       const lib=(await executionLibrary)[id];
@@ -670,25 +828,27 @@
         rows=entry.method_plan.instances;label="当前编排";
       } catch (_) { /* Keep the identified published snapshot available offline. */ }
       if(epoch!==executionEpoch)return;
-      executionPlan={...lib,rows};
-      const matched=rows.filter(row=>lib.bindings[row.id] && sameDefinition(lib.reference.find(ref=>ref.id===row.id),row));
-      const collected=new Set(matched.filter(row=>lib.models[row.id]?.capture || (row.id===lib.featured && lib.benchmark)).map(row=>row.id));
+      executionPlan={...lib,rows,legacyFeatured:lib.featured,legacyModels:lib.models,models:{...lib.models},bindings:{...lib.bindings}};
+      const unchanged = rows.filter(row=>sameDefinition(lib.reference.find(ref=>ref.id===row.id),row));
+      review.bindPlan(executionPlan, unchanged.map(row=>row.id));
+      const matched=unchanged.filter(row=>executionPlan.bindings[row.id]);
+      const collected=new Set(matched.filter(row=>review.isMeasured(row.id)).map(row=>row.id));
       const filter=$("exec-recorded");filter.checked=false;filter.disabled=!collected.size;
-      const withModel=matched.filter(row=>lib.models[row.id]).length;
+      const withModel=matched.filter(row=>executionPlan.models[row.id]).length;
       function fillOptions(preferred) {
         const choices=filter.checked?rows.filter(row=>collected.has(row.id)):rows;
         select.replaceChildren();
         for(const item of choices)node("option",item.id+" · "+item.title,select).value=item.id;
-        select.value=choices.some(item=>item.id===preferred)?preferred:choices.some(item=>item.id===lib.featured)?lib.featured:choices[0].id;
+        select.value=choices.some(item=>item.id===preferred)?preferred:choices.some(item=>item.id===executionPlan.featured)?executionPlan.featured:choices[0].id;
       }
       fillOptions(requested);
-      jump.textContent="执行子任务 · "+rows.length+" 项中已采集 "+collected.size+" 项 ↓";
+      jump.textContent="执行子任务 · "+collected.size+" 项有七路观测 ↗";
       select.disabled=false;
-      $("exec-count").textContent=label+" · "+rows.length+" 项执行定义 · "+matched.length+" 项有源轨迹关联 · "+withModel+" 项有采集场景";
+      $("exec-count").textContent=label+" · "+rows.length+" 项执行定义 · "+matched.length+" 项有源轨迹关联 · "+withModel+" 项有采集范围 · "+collected.size+" 项有七路观测";
       select.onchange=()=>{
-        const debugging=!!executionGeometry && mode==="debug";
+        const debugging=review.activePage==="workflow" && !!executionGeometry && mode==="debug";
         showExecution();
-        if(debugging && !$("exec-scope").hidden)openExecutionScope(lib.models[executionItem],null,true);
+        if(debugging && !$("exec-scope").hidden)openExecutionScope(executionPlan.models[executionItem],null,true);
         else if(debugging)selectScene("all",ix,true,"debug");
         else address(true);
       };
@@ -696,9 +856,10 @@
         const before=select.value;fillOptions(before);
         if(select.value!==before)select.onchange();
       };
-      showExecution();
+      showExecution(true);
+      address();
       if(restoreGeometry && mode==="debug" && requested===executionItem && !$("exec-scope").hidden)
-        openExecutionScope(lib.models[requested],ix,false);
+        openExecutionScope(executionPlan.models[requested],ix,false);
     } catch (err) {
       if(epoch===executionEpoch)$("exec-count").textContent="编排目录读取失败 · "+err.message;
     }
@@ -715,6 +876,7 @@
   }
   function initTraining() {
     const lib = exp.training;
+    $("training").open = !review.enabled;
     trainingCellByTask = new Map();
     shownCell = shownTrainingTask = null;
     $("training").hidden = $("training-jump").hidden = !lib;
@@ -879,6 +1041,7 @@
       camera: data.cameras[cam] || data.cameras[0],
     });
     if (executionItem) params.set("execution", executionItem);
+    review.writeUrl(params);
     if (executionGeometry && mode==="debug") params.set("scopeModel","execution");
     if (mode === "debug") params.set("focus", focus);
     if (mode === "debug" && trainingDebug) params.set("workcell", "1");
@@ -1137,6 +1300,7 @@
     pressed($("replay"), replay);
     pressed($("film"), film);
     if (film) seekClip();
+    review.movieUI(mode,scope,playingChapter,data.frames[ix].t);
     showError("");
     draw();
     address(push);
@@ -1275,7 +1439,7 @@
         ["任务说明", taskLabel(task)],
         ["工位 / 执行臂", (frame.station || "—") + " / " + (frame.arm || "—")],
         [
-          "物理步 / 仿真时刻",
+          mode==="video" && playingChapter ? "遥测采样步 / 仿真时刻" : "物理步 / 仿真时刻",
           frame.tick + " / " + (frame.sim_t ?? frame.t).toFixed(2) + " s",
         ],
         ["指尖接触力峰值", Number(frame.force_n ?? 0).toFixed(2) + " N"],
@@ -1359,7 +1523,7 @@
     start = list[0].start;
     const last = list.at(-1);
     end = last.start + last.count - 1;
-    selectMedia();
+    selectMedia(Math.max(start,Math.min(end,ix)));
     $("seek").min = start;
     $("seek").max = end;
     $("scope-time").value =
@@ -1495,6 +1659,10 @@
     if ($("sequence").children.length) fitSequence();
   }).observe($("sequence"));
   function selectScene(id, frame, push = true, nextMode = mode, useWorkcell = false, geometry = null) {
+    if (review.enabled && review.activePage !== "workflow") {
+      review.setPage("workflow");
+      if (nextMode === mode && !geometry && !useWorkcell) nextMode = "video";
+    }
     executionGeometry = geometry;
     stop();
     trainingDebug = useWorkcell;
@@ -1516,9 +1684,10 @@
     $("load").textContent = "正在读取实验记录…";
     $("desk").inert = true;
     try {
-      const [pack, media] = await Promise.all([
+      const [pack, media, native] = await Promise.all([
         json(item.studio.timeline),
         json(item.studio.videos),
+        ["iodine_clock_c28","solgel_limn2o4"].includes(item.id) ? review.data() : null,
       ]);
       if (token !== version) return;
       if (
@@ -1560,6 +1729,7 @@
       appliedFocus = null;
       exp = item;
       data = pack;
+      review.open(item,pack,opts,native);
       trainingDebug = !!(item.training && opts.workcell && opts.view === "debug");
       initTraining();
       initExecutions(opts.execution,opts.executionModel);
@@ -1664,6 +1834,15 @@
       $("desk").hidden = false;
       $("desk").inert = false;
       setMode(opts.view, push);
+      const [stage,n] = (opts.native?.get("rtx") || "").split("/");
+      const at = Number(n);
+      if (mode === "video" && stage && playingChapter?.id===stage &&
+          Number.isInteger(at) && at>=0 && at<playingChapter.clock.length) {
+        const seconds=playingChapter.start+at/playingChapter.fps;
+        seekClip(seconds);
+        review.movieUI(mode,scope,playingChapter,seconds);
+        address();
+      }
     } catch (e) {
       if (token === version) {
         $("desk").hidden = true;
@@ -1674,7 +1853,8 @@
   function locationOptions(query = location.hash.slice(1)) {
     const q = new URLSearchParams(query);
     return {
-      id: q.get("experiment") || location.hash.slice(1),
+      id: q.get("experiment") || (!query.includes("=") && query) || null,
+      native: q,
       scene: q.get("scene"),
       execution: q.get("execution"), executionModel:q.get("scopeModel")==="execution",
       frame: q.has("frame") ? Number(q.get("frame")) : null,
@@ -1773,7 +1953,16 @@
     };
     $("experiment").onchange = () =>
       selectExperiment($("experiment").value, {}, true);
-    $("training-jump").onclick = () => scrollToWorkspacePanel($("training"));
+    $("training-jump").onclick = () => {
+      $("training").open = true;
+      scrollToWorkspacePanel($("training"));
+    };
+    $("training").ontoggle = () => {
+      if (!$("training").open) {
+        $("episode-film").pause();
+        $("training-film").pause();
+      }
+    };
     $("gallery-jump").onclick = () =>
       $("gallery-title").scrollIntoView({ block: "center" });
     $("full-debug").onclick = () => {
@@ -1892,14 +2081,14 @@
       )
         return;
       const opts = locationOptions(e.data.query);
-      selectExperiment(opts.id, opts);
+      selectExperiment(opts.id || "solgel_limn2o4", opts);
     });
     window.addEventListener("popstate", () => {
       const p = locationOptions();
-      selectExperiment(p.id, p);
+      selectExperiment(p.id || "solgel_limn2o4", p);
     });
     const p = locationOptions();
-    await selectExperiment(p.id || "iodine_clock_c28", p);
+    await selectExperiment(p.id || "solgel_limn2o4", p);
   } catch (e) {
     $("load").textContent = "实验目录读取失败 · " + e.message;
   }
