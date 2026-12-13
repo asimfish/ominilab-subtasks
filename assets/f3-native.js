@@ -53,6 +53,23 @@ window.F3Review = function F3Review(ui) {
   };
   let manifest, requested, item, profile, pack, cached, release, allowed = new Set();
   let taskTitles = new Map(), groups = new Map(), models = {}, current, execution, recordings, takeKey, frame;
+  let boardPlan, boardVersion = "3.1";
+  const groupEntry = id => models[id]?.group32 || models[id]?.alternate;
+  const groupData = () => boardVersion === "3.2" && profile?.grouping32 ?
+    Object.fromEntries(Object.keys(models).map(id=>[id,groupEntry(id)])) : models;
+  function board(version) {
+    const target = version === "3.2" && profile?.grouping32 ? "3.2" : "3.1";
+    if (!boardPlan || target === boardVersion) return;
+    boardVersion = target;
+    workcells(boardPlan);
+    groupMatrix(boardPlan);
+  }
+  function pickGroup(id) {
+    if (boardVersion === "3.2" && groupEntry(id)) {
+      const first = groupEntry(id).replay[0];
+      ui.pick(id,{rig:"3.2",group:true,source:"replay",tick:first.ticks[0],take:first.key});
+    } else ui.pick(id);
+  }
   const recommendedCamera = id => id === "C28.1.J031" ? "robot_wrist_arm0" : "robot_head_front";
   let pickedView = false;
   let page = "workflow", selectSide = "subscene", camera = "robot_head_front";
@@ -93,7 +110,10 @@ window.F3Review = function F3Review(ui) {
     }
     if (page !== "capture" || !selected) return;
     q.set("source", source);
-    if (execution?.camera_version === "3.2") q.set("rig","3.2");
+    if (execution?.camera_version === "3.2") {
+      q.set("rig","3.2");
+      if (execution.measuredGroup) q.set("variant","group");
+    }
     q.set("take", takeKey);
     q.set("channel", camera);
     q.set("side", selectSide);
@@ -182,9 +202,16 @@ window.F3Review = function F3Review(ui) {
     item = next;
     pack = timeline;
     manifest = library;
+    boardPlan = null;
+    boardVersion = "3.1";
     release = manifest?.proof;
     profile = manifest?.profiles?.[item.id];
-    requested = options.native || new URLSearchParams();
+    requested = new URLSearchParams(options.native || "");
+    // Preserve previously shared recordings, including v3.1 links without a rig.
+    if (profile?.grouping32 && !["rig","source","take","at","scene","channel","execution"].some(k=>requested.has(k)) &&
+        !options.execution && profile.executions[profile.featured]?.alternate?.physical?.length) {
+      requested.set("rig","3.2");
+    }
     stamp = null;
     clearRelated();
     models = {};
@@ -233,16 +260,20 @@ window.F3Review = function F3Review(ui) {
       plan.bindings[id] = { ...old, native: [...new Set([...execution.model.tasks, ...(old?.native || [])])] };
     }
     if (models[profile.featured]) plan.featured = profile.featured;
+    boardPlan=plan;
+    boardVersion=profile.grouping32 && requested.get("rig")==="3.2" ? "3.2" : "3.1";
     workcells(plan);
     groupMatrix(plan);
     relatedScene = null;
     if (page === "workflow") ui.refreshLinks();
   }
   function markCell() {
+    const collection=groupData();
     for (const b of el("n-cells").querySelectorAll("button"))
-      b.setAttribute("aria-current", String(page === "capture" && b.dataset.model === models[current?.id]?.model.usd_sha256));
+      b.setAttribute("aria-current", String(page === "capture" && b.dataset.model === collection[current?.id]?.model.usd_sha256));
   }
   function workcells(plan) {
+    const models=groupData();
     const area = el("n-cells");
     area.replaceChildren();
     const cells = new Map();
@@ -255,7 +286,7 @@ window.F3Review = function F3Review(ui) {
     }
     area.hidden = !cells.size;
     if (!cells.size) return;
-    put("h2", area, "采集子场景 · " + cells.size);
+    put("h2", area, "采集子场景 · " + cells.size + (profile.grouping32 ? " · v"+boardVersion : ""));
     const names = {
       "C28.1.J022": "水瓶与 A 杯", "C28.1.J023": "维 C 瓶与 A 杯", "C28.1.J024": "碘液瓶与 A 杯",
       "C28.1.J026": "水瓶与 B 杯", "C28.1.J027": "过氧化氢瓶与 B 杯", "C28.1.J028": "淀粉瓶与 B 杯",
@@ -276,7 +307,7 @@ window.F3Review = function F3Review(ui) {
           selected = null;
         }
         setPage("capture", !change, true);
-        if (change) ui.pick(defaultId);
+        if (change) pickGroup(defaultId);
       });
       b.dataset.model = hash;
       const views = (models[defaultId].physical[0] || models[defaultId].replay[0]).subscene.views;
@@ -296,6 +327,8 @@ window.F3Review = function F3Review(ui) {
     markCell();
   }
   function cellSummary(matrix,plan) {
+    const models=groupData();
+    const compare=boardVersion==="3.2" ? profile.grouping32 : profile;
     const active = plan.rows.map(r => r.id).filter(id => models[id]);
     if (!active.length) return;
     const cells = new Map();
@@ -323,7 +356,7 @@ window.F3Review = function F3Review(ui) {
       const links=put("td",tr);
       for (const key of members) {
         const b=button(links,compact(key),()=>{
-          ui.pick(key);
+          pickGroup(key);
           el("executions").scrollIntoView({block:"start"});
         },false,"n-link");
         b.title=taskTitles.get(key);
@@ -332,13 +365,13 @@ window.F3Review = function F3Review(ui) {
       for (const text of [fmt(counts.visual),fmt(counts.colliders),
         pct(ref.partition.maxOverhead),fmt(count)]) put("td",tr,text);
     }
-    if(profile.separation && profile.separation.tasks.every(id=>models[id])) {
-      if(profile.portfolio)exploreGrouping(block,profile.portfolio);
-      crossGroupMatrix(block,profile.separation);
+    if(compare.separation && compare.separation.tasks.every(id=>models[id])) {
+      if(compare.portfolio)exploreGrouping(block,compare.portfolio);
+      crossGroupMatrix(block,compare.separation);
     }
     const partial=active.filter(id=>models[id]?.opticalGap);
     if (partial.length) put("p",block,partial.map(compact).join("、")+" 的部分转移动作与低位镜头相交，七路数据按有效时段分段，碰撞检查覆盖全程。","n-gap-note");
-    put("p",block,"只计 v3.1 已采集的入口和原轨迹帧组。增幅按每项的可见几何、索引前顶点数和碰撞体分别比较，表中取最大值。资源用量和速度见并行实测。","n-muted");
+    put("p",block,"只计 v"+boardVersion+" 已采集的入口和原轨迹帧组。增幅按每项的可见几何、索引前顶点数和碰撞体分别比较，表中取最大值。资源用量和速度见并行实测。","n-muted");
   }
   function exploreGrouping(parent, plan) {
     const box=put("details",parent,undefined,"n-union-lab");
@@ -382,7 +415,7 @@ window.F3Review = function F3Review(ui) {
         const links=put("td",tr);
         for(const id of group.tasks) {
           const link=button(links,compact(id),()=>{
-            ui.pick(id);
+            pickGroup(id);
             el("executions").scrollIntoView({block:"start"});
           },undefined,"n-link");
           link.dataset.task=id;
@@ -483,11 +516,12 @@ window.F3Review = function F3Review(ui) {
     setTimeout(()=>URL.revokeObjectURL(href),5000);
   };
   function batchSelection(parent, plan) {
+    const models=groupData();
     const rows = plan.rows.filter(r=>models[r.id]?.assets?.segments?.length);
     if (!rows.length) return;
     const area = put("details",parent,undefined,"n-batch");
     put("summary",area,"批量选择执行任务 · 按共用场景采集");
-    put("p",area,"勾选任务后按共用的 USD 分批。每个场景只加载一次，同一份模型和阶段文件只下载一次。这里列出已检查过的 v3.1 入口。");
+    put("p",area,"勾选任务后按共用的 USD 分批。每个场景只加载一次，同一份模型和阶段文件只下载一次。当前使用 v"+boardVersion+" 机位和对应的子场景。");
     const tools = put("div",area,undefined,"n-actions");
     const sets = put("div",area,undefined,"n-batch-list");
     const fields = [];
@@ -517,7 +551,7 @@ window.F3Review = function F3Review(ui) {
     const actions = put("div",help,undefined,"n-actions");
     const filename = item.id+"-selection.json";
     const download = button(actions,"保存批量采集清单 ↓",()=>saveRequest(actions,batch,filename),undefined,"n-action");
-    file(actions,"下载核对程序与采集器 ↓",release);
+    file(actions,"下载核对程序与采集器 ↓",boardVersion==="3.2" ? manifest.gridProof : manifest.proof);
     const tabs = put("div",help,undefined,"n-batch-tabs");
     tabs.setAttribute("role","group");
     tabs.setAttribute("aria-label","采集方式");
@@ -591,6 +625,22 @@ window.F3Review = function F3Review(ui) {
   function groupMatrix(plan) {
     const matrix = el("n-matrix");
     matrix.replaceChildren();
+    if (profile.grouping32) {
+      const choices=put("div",matrix,undefined,"n-actions n-rig-group");
+      put("span",choices,"采集机位");
+      for (const rig of ["3.2","3.1"]) {
+        const tab=button(choices,"v"+rig,()=>{
+          if (boardVersion===rig) return;
+          board(rig);
+          const where=el("n-grouping");
+          where.open=true;
+          markCell();
+          where.querySelector(".n-rig-group [aria-pressed=true]")?.focus({preventScroll:true});
+        },boardVersion===rig);
+        tab.dataset.rig=rig;
+      }
+      put("span",choices,"分组、场景包和批量清单跟随机位切换。","n-muted");
+    }
     cellSummary(matrix,plan);
     batchSelection(matrix,plan);
     const names = { navigation: "通道", manipulation: "操作", record: "读数与计算" };
@@ -604,10 +654,10 @@ window.F3Review = function F3Review(ui) {
         const members = put("div", row, undefined, "n-members");
         for (const key of group.members) {
           if (!allowed.has(key)) continue;
-          const detail = models[key];
+          const detail = boardVersion==="3.2" ? groupEntry(key) : models[key];
           const label = detail?.physical?.length ? "物理实采" : detail ? "七路重渲染" : "候选范围";
           const b = button(members, compact(key), () => {
-            ui.pick(key);
+            pickGroup(key);
             el("executions").scrollIntoView({block: "start"});
           }, false);
           b.dataset.task = key;
@@ -631,8 +681,12 @@ window.F3Review = function F3Review(ui) {
     current = row;
     if (!pickedView) camera = recommendedCamera(row.id);
     const baseline = models[row.id];
-    const alternate = baseline?.alternate && (initial ? requested.get("rig") === "3.2" : switchTo?.rig === "3.2");
-    execution = alternate ? baseline.alternate : baseline;
+    const alternate = baseline?.alternate && (initial ? requested.get("rig") === "3.2" :
+      switchTo ? switchTo.rig==="3.2" : boardVersion==="3.2");
+    const groupRequested=initial ? requested.get("variant")==="group" : switchTo?.group;
+    execution = alternate ? (groupRequested && baseline.group32 ? baseline.group32 : baseline.alternate) : baseline;
+    release = execution?.measuredGroup ? manifest.gridProof : alternate && manifest.proof32 ? manifest.proof32 : manifest.proof;
+    if (execution) board(execution.camera_version);
     markCell();
     const group = allowed.has(row.id) && groups.get(row.id);
     selected = null;
@@ -648,6 +702,25 @@ window.F3Review = function F3Review(ui) {
       button(actions, "原生视频", () => changeMode("video"), view === "video").dataset.mode = "video";
       button(actions, "在线 3D 调试", () => changeMode("world"), view === "world").dataset.mode = "world";
     }
+    const groupForFrames=execution?.camera_version==="3.2" ? groupEntry(row.id) : execution;
+    const memoryProof=execution?.camera_version==="3.2" ? manifest.benchmark?.workcells32 : manifest.benchmark?.workcells;
+    if (groupForFrames && memoryProof?.rows.some(x=>x.entrance && x.members.includes(row.id))) {
+      const group=groupForFrames;
+      const action=button(actions, group.model.usd_sha256===execution.model.usd_sha256 ?
+          "六环境实采帧" : "共用工位实采帧",()=>{
+        if (execution.model.usd_sha256!==group.model.usd_sha256) {
+          const first=group.replay[0];
+          ui.changeRig({rig:"3.2",group:true,source:"replay",take:first.key,tick:first.ticks[0]});
+          save(true);
+        }
+        const panel=el("n-footprint").querySelector(".n-entry-frames");
+        if (!panel) return;
+        pausePlayer();
+        panel.open=true;
+        panel.scrollIntoView({block:"start"});
+      });
+      action.dataset.mode="entry";
+    }
     const routes = el("n-routes");
     routes.replaceChildren();
     if (group) {
@@ -657,7 +730,7 @@ window.F3Review = function F3Review(ui) {
       put("span", r, actual ? (actual.length > 1 ? "共用此场景" : "独立范围") : "同组候选");
       const display = actual || group.members;
       for (const id of display.filter(id => allowed.has(id))) {
-        const b = button(r, compact(id), () => ui.pick(id), row.id === id);
+        const b = button(r, compact(id), () => execution?.measuredGroup ? pickGroup(id) : ui.pick(id), row.id === id);
         b.title = id;
         b.dataset.peer = id;
       }
@@ -685,16 +758,21 @@ window.F3Review = function F3Review(ui) {
       frame = 0;
       source = execution.physical?.length ? "physical" : "replay";
     }
+    let targetKey=initial ? requested.get("take") : null;
     if (switchTo) {
       source = switchTo.source;
-      const target = execution[source][0];
+      const items=execution[source];
+      const target = items.find(x=>x.key===switchTo.take) ||
+        (switchTo.seed && items.find(x=>x.seed===switchTo.seed)) ||
+        items.find(x=>x.ticks[0]<=switchTo.tick && switchTo.tick<=x.ticks.at(-1)) || items[0];
+      targetKey=target.key;
       frame = target.ticks.reduce((best,tick,j) =>
         Math.abs(tick-switchTo.tick) < Math.abs(target.ticks[best]-switchTo.tick) ? j : best,0);
     }
     if (source === "physical" && !execution.physical?.length) source = "replay";
     if (source === "replay" && !execution.replay?.length) source = "physical";
     if (initial) frame = Math.max(0, Math.floor(Number(requested.get("at"))) || 0);
-    records(initial ? requested.get("take") : null);
+    records(targetKey);
     footprint(group);
     save();
   }
@@ -723,15 +801,18 @@ window.F3Review = function F3Review(ui) {
         options.modern = physicalLabel + " v3.2";
       }
       options.upgraded = "原轨迹 v3.2";
+      if (baseline.group32 && baseline.group32.members.length>1) options.shared="共用工位 v3.2";
+      if (baseline.group32 && !options.shared) options.shared="工位复测 v3.2";
     }
     const kind = el("n-kind");
     const upgraded = execution.camera_version === "3.2";
-    const currentKind = upgraded ? (source === "physical" ? "modern" : "upgraded") : source;
+    const currentKind = execution===baseline.group32 && options.shared ? "shared" :
+      upgraded ? (source === "physical" ? "modern" : "upgraded") : source;
     pickButtons(kind, options, currentKind, key => {
-      const newer = key === "upgraded" || key === "modern";
+      const newer = key === "upgraded" || key === "modern" || key === "shared";
       if (upgraded || newer) {
         const next = {rig:newer ? "3.2" : "3.1", source:newer ? (key === "modern" ? "physical" : "replay") : key,
-          tick:selected.ticks[frame]};
+          tick:selected.ticks[frame],group:key==="shared",take:takeKey,seed:selected.seed};
         ui.changeRig(next);
         save(true);
         return;
@@ -1646,22 +1727,39 @@ window.F3Review = function F3Review(ui) {
       const proof=put("details",panel,undefined,"n-kit-proof");
       const engine=manifest.engine;
       put("summary",proof,"核对 Isaac Sim 运行记录");
-      stat(proof,"Isaac Sim",engine.isaac);
-      stat(proof,"Kit",engine.kit.split("+")[0]);
-      stat(proof,"Hydra RTX",engine.extensions["omni.hydra.rtx"]);
-      stat(proof,"PhysX",engine.extensions["omni.physx"]);
-      stat(proof,"Replicator",engine.extensions["omni.replicator.core"]);
+      const setup=put("div",proof,undefined,"n-engine-settings");
+      stat(setup,"Isaac Sim",engine.isaac);
+      stat(setup,"Kit",engine.kit.split("+")[0]);
+      stat(setup,"Hydra RTX",engine.extensions["omni.hydra.rtx"]);
+      stat(setup,"PhysX",engine.extensions["omni.physx"]);
+      stat(setup,"Replicator",engine.extensions["omni.replicator.core"]);
+      const programs = [...new Set(names.map(key => selected[key].session.program))];
+      for (const name of programs) {
+        const config = manifest.programs?.[name];
+        if (!config) continue;
+        stat(setup,"渲染模式",config.renderer);
+        const recipe=put("div",proof,undefined,"n-engine-program");
+        put("p",recipe,"在采集脚本中，抗锯齿参数设为 "+config.anti_aliasing+
+          "，每次 Replicator 步进渲染 "+config.subframes+" 个子帧。网页视频保留采集分辨率，采用 H.264 编码。");
+        put("code",recipe,config.file+" · 第 "+config.line+" 行");
+        put("code",recipe,"程序 SHA-256 "+config.sha256.slice(0,16)+"…").title=config.sha256;
+      }
+      const sessions=put("div",proof,undefined,"n-engine-sessions");
       for(const key of names){
         const run=selected[key].session;
-        put("strong",proof,sideLabel(key));
-        put("code",proof,run.start.replace("T"," ").replace("Z"," UTC"));
-        put("code",proof,run.source);
-        put("code",proof,"日志 SHA-256 "+run.log.slice(0,16)+"…").title=run.log;
+        const session=put("div",sessions);
+        put("strong",session,sideLabel(key));
+        put("code",session,run.start.replace("T"," ").replace("Z"," UTC"));
+        put("code",session,run.source);
+        put("code",session,"日志 SHA-256 "+run.log.slice(0,16)+"…").title=run.log;
+        put("code",session,"结果 SHA-256 "+run.result.slice(0,16)+"…").title=run.result;
       }
       put("p",proof,"以上为当前视频对应的 Kit 启动记录。实采按物理步验收，重渲染使用存档位姿。复核包中的 kit-startup.json 保留日志摘录及完整摘要。","n-hint");
       file(proof,"下载核对程序 ↓",release);
     }
-    stat(panel, "数据时刻", "", "n-tick");
+    const timestamp = stat(panel, "数据时刻", "", "n-tick").parentElement;
+    const firstDetail = panel.querySelector(":scope > details");
+    if (firstDetail) panel.insertBefore(timestamp, firstDetail);
     const viewInfo = selected.subscene.views[camera];
     el("n-source-note").textContent = view === "world"
       ? "浏览器根据 USD 导出的几何和记录位姿进行调试。可切换碰撞图层、定位物体和试调关节。不会重新执行物理求解。"
@@ -1807,6 +1905,7 @@ window.F3Review = function F3Review(ui) {
     put("strong", row, "−" + pct(1 - sub / full));
   }
   function compareScopes(parent, partition) {
+    const models=groupData();
     const {members, counts} = partition.options;
     if (members.length < 2 || !members.every(k => allowed.has(k) && models[k])) return;
     const selectedMask = ids => ids.reduce((acc, id) => acc | 1 << members.indexOf(id), 0);
@@ -2035,8 +2134,120 @@ window.F3Review = function F3Review(ui) {
     file(controls,"查看补回外壳后仍掉落的帧 ↓",rows.falling,"A73-falling-wrist-1200.jpg");
   }
 
+  function entryFrames(box, measurement) {
+    const data = measurement.entrance;
+    if (!data) return;
+    const card = put("details", box, undefined, "n-entry-frames");
+    put("summary", card, "查看六个并行环境的物理实采帧 · 七机位对照");
+    put("p", card, "两侧从同一个任务入口运行 1 秒。可逐一核对 6 个环境在 4 个时刻的原生相机画面。这里展示显存测试时保存的帧，完整动作请看上方录像。", "n-muted");
+    const form = put("div", card, undefined, "n-frame-fields");
+    function field(title, values, initial) {
+      const name = put("label",form,title);
+      const input = put("select",name);
+      for (const [key,value] of values) put("option",input,value).value = key;
+      input.value = String(initial);
+      return input;
+    }
+    const slot = field("并行环境", data.executions.map((k,i)=>[i,"环境 "+(i+1)+" · "+compact(k)]),
+        Math.max(0,data.executions.indexOf(current.id)));
+    const lens = field("机位",Object.entries(cameras),camera);
+    const steps = put("div",form,undefined,"n-actions");
+    steps.setAttribute("role","group");
+    steps.setAttribute("aria-label","物理步");
+    let frameIndex = 0, token = 0;
+    const picks = data.steps.map((k,index)=>button(steps,"第 "+k+" 步",()=>{
+      frameIndex=index;
+      show();
+    },index===frameIndex));
+    const status = put("p",card,undefined,"n-frame-note");
+    status.setAttribute("aria-live","polite");
+    const grid = put("div",card,undefined,"n-frame-pair");
+    const out = ["full","subscene"].map(side=>{
+      const tile=put("figure",grid);
+      const media=put("video",tile);
+      media.playsInline=true;
+      media.controls=false;
+      media.muted=true;
+      media.disablePictureInPicture=true;
+      media.tabIndex=-1;
+      media.setAttribute("aria-label",sides[side]+"实采帧");
+      const label=put("figcaption",tile);
+      return {side,media,label};
+    });
+    const details = put("details",card);
+    put("summary",details,"核对环境编号、原始 RGB 和运行日志");
+    const sources = put("div",details);
+    file(card,"下载六个环境的七路原始 RGB-D、控制指令和状态 ↓",measurement.file);
+    if (manifest.gridProof) file(details,"下载逐帧核对程序和哈希清单 ↓",manifest.gridProof);
+    function detach() {
+      token++;
+      for (const {media} of out) {
+        media.onseeked=media.onloadeddata=media.onerror=null;
+        media.pause();
+        if (media.hasAttribute("src")) {
+          media.removeAttribute("src");
+          media.load();
+        }
+      }
+    }
+    function show() {
+      if (!card.open || !card.isConnected) return;
+      const version=++token;
+      const id=Number(slot.value), cam=lens.value;
+      const index=frameIndex*data.envs+id;
+      const tick=data.ticks[id]+data.steps[frameIndex];
+      const clip=data.clips[id]===data.executions[id] ? "" : " · 片段 "+data.clips[id];
+      const note=data.executions[id]+clip+" · 源轨迹第 "+tick+" 步 · 采集后 "+
+          Number((data.steps[frameIndex]/120).toFixed(3))+" 秒";
+      status.textContent=note+" · 读取中…";
+      picks.forEach((b,i)=>press(b,i===frameIndex));
+      grid.dataset.loaded="false";
+      sources.replaceChildren();
+      put("p",sources,"原始环境编号 "+id+"，物理步 "+data.steps[frameIndex]+"。下列 SHA-256 对应原始 RGB 数组。页面显示经 H.264 编码的查看副本。");
+      const pending = new Set(out.map(v=>v.side));
+      for (const {side,media,label} of out) {
+        const capture=measurement[side], track=capture.frames[cam];
+        const t=(index+.3)/3;
+        label.textContent=sides[side]+" · "+track.width+" × "+track.height;
+        put("strong",sources,sides[side]+" · RGB");
+        put("code",sources,track.samples[index]);
+        put("p",sources,capture.provenance.source+" · Kit 日志 SHA-256");
+        put("code",sources,capture.provenance.log);
+        const fail=()=>{
+          if (version!==token) return;
+          status.textContent=note+" · 画面加载失败，请重新打开或下载原包。";
+          grid.dataset.loaded="error";
+        };
+        const ready=()=>{
+          if (version!==token || media.seeking || media.readyState<2 || Math.abs(media.currentTime-t)>.02) return;
+          if (media.videoWidth!==track.width || media.videoHeight!==track.height ||
+              Math.abs(media.duration-data.steps.length*data.envs/3)>.02) return fail();
+          pending.delete(side);
+          if (pending.size || grid.dataset.loaded==="error") return;
+          grid.dataset.loaded="true";
+          status.textContent=note;
+        };
+        media.onseeked=ready;
+        media.onerror=fail;
+        const seek=()=>{
+          if (version!==token) return;
+          if (media.readyState>=2 && Math.abs(media.currentTime-t)<=.02) ready();
+          else media.currentTime=t;
+        };
+        media.onloadeddata=seek;
+        if (media.getAttribute("src")!==mediaUrl(track) || media.error) {
+          media.src=mediaUrl(track);
+          media.load();
+        } else if (media.readyState>=1) seek();
+      }
+    }
+    slot.onchange=lens.onchange=show;
+    card.ontoggle=()=>card.open ? show() : detach();
+  }
+
   function footprint(group) {
     const box = el("n-footprint");
+    for (const panel of box.querySelectorAll(".n-entry-frames")) panel.open=false;
     box.replaceChildren();
     const d = execution, size = d.stats;
     const intro = put("div", box, undefined, "n-section-header");
@@ -2050,7 +2261,7 @@ window.F3Review = function F3Review(ui) {
     if (d.camera_delta) {
       const [add,cut] = d.camera_delta.visual;
       put("p", text, "机载 v3.2 · 相对 v3.1 同一单项，补回 " + fmt(add) + " 件视觉几何，移除 " +
-        fmt(cut) + " 件。操作路径和碰撞集合未变。本项重新生成独立模型，未计入 v3.1 并发对照。");
+        fmt(cut) + " 件。操作路径和碰撞集合未变。" + (d.measuredGroup ? "该入口用于 v3.2 六环境对照。" : "已按这套机位生成专用模型。"));
     }
     const extra = d.diagnosis ? "和另行保留的 " + fmt(d.diagnosis.metrics.groups) + " 组诊断画面" : "";
     put("p", text, "视觉 · 扫描本项任务的 " + fmt(size.groups) + " 组七路观测" + extra + "，从首个命中表面共识别 " +
@@ -2069,8 +2280,15 @@ window.F3Review = function F3Review(ui) {
     if (d.diagnosis) opticalClip(box,d);
     if (group) put("p", text, group.load, "n-muted");
     if (d.obstacle) obstacleCheck(box,d.obstacle);
-    const measured = manifest.benchmark?.workcells?.rows.find(row => d.model.manifest === row.model+".json");
+    const table=d.camera_version==="3.2" ? manifest.benchmark?.workcells32 : manifest.benchmark?.workcells;
+    const registered = d.camera_version==="3.2" ? groupEntry(current.id) : d;
+    const measured = registered?.model.usd_sha256===d.model.usd_sha256 ?
+        table?.rows.find(row => registered.model.manifest === row.model+".json") : null;
+    if (!measured && d.camera_version==="3.2" && !d.measuredGroup && models[current.id]?.group32) {
+      button(box,models[current.id].group32.members.length>1 ? "查看共用工位的六环境显存实测" : "查看工位的六环境显存实测",()=>pickGroup(current.id),undefined,"n-link");
+    }
     if (measured) {
+      entryFrames(box,measured);
       const detail = put("details",box,undefined,"n-task-memory");
       const m = measured;
       put("summary", detail, "六环境显存实测 · 峰值 " + gib(m.full.peak) + " → " +
@@ -2402,7 +2620,7 @@ window.F3Review = function F3Review(ui) {
   }
   function entryComparison(box,b,pair) {
     const capture=manifest.profiles[b.profile].executions[b.task];
-    const original=(pair.scope==="v32" ? capture.alternate : capture).replay[0].full.views.robot_head_front;
+    const original=(pair.scope.startsWith("v32") ? capture.alternate : capture).replay[0].full.views.robot_head_front;
     const picks=pair.entries;
     put("p",box,"头部前视 · 并发时部分位置偏暗。两侧直接展示轨迹 ZIP 的首帧 JPEG，没做亮度校正。下拉列表按与单环境参照的 RGB 平均绝对差选样，深度和颜色分别核对。");
     const controls=put("div",box,undefined,"n-entry-controls");
@@ -2478,8 +2696,11 @@ window.F3Review = function F3Review(ui) {
   }
   function memoryTable(parent, measurements) {
     const {overall,rows,byProfile}=measurements;
+    const isNew=measurements.camera==="3.2";
+    const cameraLabel=isNew ? "v3.2" : "v3.1";
+    const prefix=isNew ? "v32-" : "v31-";
     const section=put("section",parent,undefined,"panel n-bench-section n-all-memory");
-    put("h3",section,"14 个子场景的显存对照");
+    put("h3",section,cameraLabel+" · "+overall.count+" 个子场景的显存对照");
     put("p",section,"相同的 6 个环境、42 路相机。按子场景等权统计，平均峰值"+memoryChange(overall.peak)+
       "，采集期均值"+memoryChange(overall.mean)+"。每侧共核对 "+fmt(measurements.frames)+" 组单机位 RGB-D。","n-delta");
     const names={solgel_limn2o4:"溶胶凝胶",iodine_clock_c28:"维生素 C 碘钟"};
@@ -2487,11 +2708,11 @@ window.F3Review = function F3Review(ui) {
     list.push(["全部",overall]);
     makeTable(section,["实验","子场景","执行任务","完整平均峰值 GiB","子场景平均峰值 GiB","峰值平均降幅","采集期平均降幅"],
       list.map(([name,r])=>[name,r.count,r.tasks,gib(r.full),gib(r.subscene),pct(r.peak,2),pct(r.mean,2)]));
-    put("p",section,"两侧都在 GPU 0 上测试，从每项任务的第一个有效片段运行 1 秒。两侧各启动 14 次，按场景分组，交替先运行完整场景或子场景。每组先算相对降幅，再按场景等权平均。短测不计入开门 200 条的用时。","n-muted");
+    put("p",section,"两侧都在 GPU 0 上测试，从每项任务的第一个有效片段运行 1 秒。两侧各启动 "+overall.count+" 次，按场景分组，交替先运行完整场景或子场景。每组先算相对降幅，再按场景等权平均。短测不计入开门 200 条的用时。","n-muted");
     const modelView=put("details",section,undefined,"n-geometry-memory");
     put("summary",modelView,"平均少加载 "+pct(overall.geometry.visual,2)+" 的可见图元、"+pct(overall.geometry.vertices,2)+
       " 的顶点、"+pct(overall.geometry.colliders,2)+" 的碰撞体");
-    put("p",modelView,"按 14 个共用或独立的 USD 等权统计。每行都是同一套相机、相同物理步数，列出完整场景 → 子场景。相机图像、渲染目标和仿真器也占显存，物体数降幅与显存降幅不成比例。");
+    put("p",modelView,"按 "+overall.count+" 个共用或独立的 USD 等权统计。每行都是同一套相机、相同物理步数，列出完整场景 → 子场景。相机图像、渲染目标和仿真器也占显存，物体数降幅与显存降幅不成比例。");
     const actions=put("div",modelView,undefined,"n-actions");
     const metrics={saving:"显存降幅",colliders:"碰撞体降幅",visual:"可见图元降幅",vertices:"顶点降幅"};
     const select=put("select",actions);
@@ -2500,12 +2721,12 @@ window.F3Review = function F3Review(ui) {
     const keys=["visual","vertices","colliders","prims","bodies"];
     const change=(r,k)=>k==="saving"?r.saving:1-r.geometry[k][1]/r.geometry[k][0];
     const order=()=>rows.slice().sort((a,b)=>change(b,select.value)-change(a,select.value)||a.model.localeCompare(b.model));
-    button(actions,"下载 14 组测量数据 CSV ↓",()=>{
+    button(actions,"下载 "+overall.count+" 组测量数据 CSV ↓",()=>{
       const axes=["profile","model","executions","envs","steps",...keys.flatMap(k=>["full_"+k,"subscene_"+k]),
         "full_peak_MiB","subscene_peak_MiB","saving","full_mean_MiB","subscene_mean_MiB","mean_saving","archive","sha256"];
       const data=order().map(r=>[r.profile,r.model,r.members.join(" "),measurements.envs,measurements.steps,...keys.flatMap(k=>r.geometry[k]),
         r.full.peak,r.subscene.peak,r.saving,r.full.average,r.subscene.average,r.averageSaving,r.file.url,r.file.sha256]);
-      saveCSV(actions,[axes,...data],"v31-14-workcells.csv");
+      saveCSV(actions,[axes,...data],prefix+overall.count+"-workcells.csv");
     },undefined,"n-geometry-export");
     const geometry=put("div",modelView);
     const describe=(r,k)=>r.geometry[k].map(fmt).join(" → ")+" · "+pct(change(r,k),1);
@@ -2517,7 +2738,7 @@ window.F3Review = function F3Review(ui) {
     };
     select.onchange();
     const more=put("details",section,undefined,"n-memory-sources");
-    put("summary",more,"按执行任务查看 14 组读数与原始数据");
+    put("summary",more,"按执行任务查看 "+overall.count+" 组读数与原始数据");
     put("p",more,"共用模型的执行任务均分 6 个环境。每个环境保留第 0、40、80、120 步的七路 RGB-D，另存 120 步控制指令与状态。点击任务编号可回到对应的场景和视频。");
     const items=rows.slice().sort((a,b)=>a.members[0].localeCompare(b.members[0]));
     const body=makeTable(more,["实验","执行任务","完整峰值 GiB","子场景峰值 GiB","峰值降幅","采集期均值降幅","两侧数据"],
@@ -2526,6 +2747,7 @@ window.F3Review = function F3Review(ui) {
       const cells=body.rows[i].cells;
       for (const id of m.members) {
         const hash=new URLSearchParams({experiment:m.profile,execution:id,panel:"capture",side:"pair",source:"replay"});
+        if(isNew) { hash.set("rig","3.2");hash.set("variant","group"); }
         const link=file(cells[1],compact(id),location.pathname+"#"+hash);
         link.target="_blank";link.rel="noopener";link.title="新窗口查看 "+id;
       }
@@ -2614,16 +2836,16 @@ window.F3Review = function F3Review(ui) {
   }
   function benchmark() {
     const source = manifest.benchmark;
-    const choices = [source.modern, source.pair, source.control, source.alternate].filter(Boolean);
+    const choices = [source.single, source.modern, source.modernObserved, source.pair, source.control, source.alternate].filter(Boolean);
     const pair = choices.find(x=>x.scope===comparisonScope) || choices[0];
     comparisonScope = pair?.scope;
-    const modern = pair?.scope === "v32";
+    const modern = !!pair?.scope?.startsWith("v32");
     const b = {...source, pair, index:pair?.index || source.index};
     if (modern) Object.assign(b, {
       scope:"M02.1.J058 · 机器人打开干燥箱门。完整房间和为新机位单独生成的开门子场景使用同一张共享显卡。",
       tests:pair.tests, maximum:pair.maximum, finished:pair.finished, disclosure:pair.disclosure, evidence:pair.evidence,
       matched:pair.matched, meanReduction:pair.meanReduction, reduction:pair.reduction,
-      lenses:null, workcells:null, moving:null, lightProbe:null, lighting:null, byCount:null
+      lenses:null, workcells:source.workcells32, moving:null, lightProbe:null, lighting:null, byCount:null
     });
     const panel = el("native-benchmark");
     panel.replaceChildren();
@@ -2638,9 +2860,11 @@ window.F3Review = function F3Review(ui) {
       const choose = put("div", header, undefined, "n-actions n-compare-tabs");
       choose.setAttribute("role","group");
       choose.setAttribute("aria-label","选择 200 条采集对照");
-      const scopeName = plot => ({v32:"v3.2 预算内最高并发",paired:"v3.1 预算内最高并发", equal:"v3.1 相同并发 · 单进程", observed:"v3.1 最高已完成并发（含超预算）"})[plot.scope];
+      const scopeName = plot => ({v32solo:"v3.2 单进程", v32:"v3.2 子场景双进程", v32observed:"v3.2 含超预算",
+        paired:"v3.1 预算内最高", equal:"v3.1 同并发", observed:"v3.1 含超预算"})[plot.scope];
+      if (choices.length > 3) choose.classList.add("n-rig-choices");
       for (const option of choices) {
-        const title = scopeName(option) + " · " + option.full.envs + " / " + option.subscene.envs;
+        const title = scopeName(option) + " · " + option.full.envs + " → " + option.subscene.envs;
         if (choices.length === 1) put("strong", choose, title);
         else button(choose, title, () => {
           if (comparisonScope === option.scope) return;
@@ -2651,7 +2875,10 @@ window.F3Review = function F3Review(ui) {
         }, option === pair).dataset.scope = option.scope;
       }
       if (modern) {
-        put("p",header,"该对照在两侧重新执行相同的 200 个种子。一个种子对应同一条开门动作的初值扰动，不代表独立任务。14 个场景的显存普查使用 v3.1 机位，可切换到 v3.1 查看。","n-muted");
+        const emphasis = pair.scope === "v32solo" ? "两侧均用一个进程，子场景减少了重复加载的资源。" :
+          pair.scope === "v32observed" ? "两侧各取确实完成 200 条的最多环境数，包含超预算结果。" :
+          "按原并发策略，超过 24 个环境后拆成两个进程。";
+        put("p",header,emphasis+" 两侧使用同样的 200 组开门初值。不同表格可复用同一批记录，不能相加。","n-muted");
       } else if (source.control) {
         const shared = pair.scope === "equal" ?
           "复用预算内最高并发的完整场景数据。子场景使用同样数量的环境、一个采集进程和相同的 200 个种子，便于比较相同负载下的显存、物理与渲染开销。" :
@@ -2682,7 +2909,7 @@ window.F3Review = function F3Review(ui) {
       summary("并行环境数", a.envs + " → " + c.envs, pair.scope === "equal" ? "两侧都用一个进程" : "两侧分别使用实测并发");
       if(pair.scope==="equal") summary("本组峰值显存降幅",pct(1-c.peak_mib/a.peak_mib,2),
         gib(a.peak_mib)+" → "+gib(c.peak_mib)+" GiB");
-      else if(b.workcells) summary("子场景平均峰值显存降幅",pct(b.workcells.overall.peak,2),"14 个场景 · 两侧均开 6 个环境");
+      else if(b.workcells) summary("子场景平均峰值显存降幅",pct(b.workcells.overall.peak,2),b.workcells.overall.count+" 个场景 · 两侧均开 6 个环境");
       else summary("同并发峰值显存降幅", pct(b.reduction,2), b.matched.length + " 组配对的算术平均");
       const timing = put("section", panel, undefined, "panel n-bench-section");
       put("h3", timing, "两批真实采集 · 各 200 条");
@@ -2706,6 +2933,7 @@ window.F3Review = function F3Review(ui) {
         "。计入启动、预热和退出后，子场景" + timeDelta(withStart,a.process_wall) + "。时间格式为时、分、秒。","n-delta");
       put("p", timing, b.pair.method);
       put("p", timing, b.pair.outcome);
+      if (modern) put("p",timing,"部分运行使用经过逐文件校验的本地材质与扩展缓存。缓存状态和共享机器负载会影响启动耗时。两侧从复位到写盘的采集计时单独列出。","n-muted");
       if (a.schedule && c.schedule) progressTable(timing,b.pair);
       const phases = put("details", timing);
       put("summary", phases, "查看各进程耗时与实际写盘量");
@@ -2837,7 +3065,24 @@ window.F3Review = function F3Review(ui) {
       summary("同并发显存降幅", pct(b.reduction), b.matched.length + " 组配对的算术平均");
       put("p", header, "完整批次仍在验证中。此处只统计已结束的并发测试。");
     }
-    if (b.workcells) memoryTable(panel,b.workcells);
+    if (b.workcells) {
+      memoryTable(panel,b.workcells);
+      if (modern && pair && source.workcells32) {
+        const doorGroup=source.workcells32.rows.find(r=>r.members.includes("M02.1.J058"));
+        const door=manifest.profiles.solgel_limn2o4.executions["M02.1.J058"];
+        const same=door.group32 || door.alternate;
+        if (doorGroup && same) {
+          const anchor=panel.querySelector(".n-all-memory");
+          const text=put("p",anchor,"干燥箱门的显存普查使用 "+doorGroup.members.length+" 个任务共用的子场景，共 "+
+            fmt(same.stats.retained.visual)+" 件可见几何。200 条长测采用开门专用模型，保留 "+
+            fmt(door.alternate.stats.retained.visual)+" 件。两种结果分开统计。");
+          const hash=new URLSearchParams({experiment:"solgel_limn2o4",execution:"M02.1.J058",panel:"capture",
+                                         rig:"3.2",variant:"group",source:"replay",inspect:"3d",layer:"both"});
+          const view=file(text," 查看共用工位 3D ↗",location.pathname+"#"+hash);
+          view.target="_blank";view.rel="noopener";
+        }
+      }
+    }
     if (b.lenses) lensTrial(panel,b.lenses,b.lightProbe);
     const settings = put("section", panel, undefined, "panel n-bench-section");
     put("h3", settings, "开门及双杯倾倒 · 相同并发下的显存");

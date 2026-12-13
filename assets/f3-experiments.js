@@ -164,7 +164,7 @@
       review.movieUI(mode, scope, playingChapter, data.frames[ix].t);
       requestAnimationFrame(fitSequence);
     },
-    pick(id) {
+    pick(id, switchTo = null) {
       const select = $("exec-task");
       if (![...select.options].some(o => o.value === id)) {
         $("exec-recorded").checked = false;
@@ -172,7 +172,10 @@
       }
       if ([...select.options].some(o => o.value === id)) {
         select.value = id;
-        select.onchange();
+        if (switchTo) {
+          showExecution(false,switchTo);
+          address(true);
+        } else select.onchange();
       }
     },
     changeRig(spec) { showExecution(false, spec); },

@@ -546,7 +546,16 @@
 .n-encoder code { display:block; overflow-wrap:anywhere; background:var(--surface-2); border-radius:6px; padding:10px; line-height:1.5; margin:8px 0 }
 
 .n-kit-proof code { display:block; white-space:normal; overflow-wrap:anywhere; font:11px/1.55 var(--mono); color:var(--dim) }
-.n-kit-proof strong { display:block; margin-top:8px }
+.n-evidence > details[open] { min-width:0; grid-column:1/-1; align-self:start; border-top:1px solid var(--line); padding-top:8px }
+.n-kit-proof strong { display:block }
+.n-kit-proof .n-stat strong { margin-top:0; overflow-wrap:anywhere }
+.n-kit-proof .n-stat { min-width:0; flex-wrap:wrap; padding-block:6px }
+.n-engine-settings { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr)); gap:0 22px; margin:10px 0 6px }
+.n-engine-program { min-width:0; padding-bottom:10px }
+.n-engine-sessions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr)); gap:9px 16px; margin-bottom:10px }
+.n-engine-sessions > div { padding:10px 12px; border-radius:7px; border:1px solid var(--line); min-width:0; background:var(--surface); font-size:13px }
+.n-engine-sessions strong { color:var(--ink); margin:0 0 4px }
+.n-engine-sessions code+code { margin-top:3px }
 
 .n-contact-sheet { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; margin:10px 0 6px }
 #n-snapshot .n-contact-sheet button { display:grid; min-width:0; padding:4px; gap:3px; border-radius:7px; background:var(--surface-2); color:var(--dim); border:1px solid var(--line) }
@@ -640,3 +649,42 @@
 .n-batch-instructions code { line-height:1.72 }
 .n-batch-instructions>.n-link { margin:5px 0; padding:4px 0 }
 .n-parallel-proof code { overflow-wrap:anywhere; font-size:12px }
+
+.n-compare-tabs.n-rig-choices {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  max-width:1040px;
+}
+.n-rig-choices button { font-variant-numeric:tabular-nums; line-height:1.45; min-height:38px }
+@media (max-width:760px) {
+  .n-compare-tabs.n-rig-choices { grid-template-columns:1fr 1fr; grid-auto-flow:column; grid-template-rows:repeat(3,auto) }
+  .n-rig-choices button { font-size:12px; padding-inline:5px }
+}
+
+.n-entry-frames { margin:14px 0 8px; border:1px solid var(--line); border-radius:9px; background:var(--paper,#fff); overflow:hidden }
+.n-entry-frames > summary { padding:13px 15px; cursor:pointer; color:var(--green); font-weight:650 }
+.n-entry-frames[open] { padding:0 15px 16px }
+.n-entry-frames[open] > summary { margin:0 -15px; background:color-mix(in srgb,var(--green) 6%,white) }
+.n-frame-fields {display:flex; align-items:end; gap:12px; flex-wrap:wrap; margin-top:12px}
+.n-frame-fields label {display:grid; font-size:12px; gap:4px; color:var(--dim)}
+.n-frame-fields select {min-width:146px; max-width:100%; font-size:14px}
+.n-frame-fields .n-actions {display:flex; gap:6px; flex-wrap:wrap; margin:0}
+.n-frame-fields .n-actions button {font-size:13px; padding:7px 10px}
+.n-frame-note {font-size:13px; margin:12px 0; font-variant-numeric:tabular-nums}
+.n-frame-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
+.n-frame-pair figure {margin:0; background:#112224; color:#e8f5ef; border-radius:7px; overflow:hidden}
+.n-frame-pair video {width:100%; display:block; aspect-ratio:16/10; object-fit:contain; background:#071313; pointer-events:none}
+.n-frame-pair:not([data-loaded=true]) video {visibility:hidden}
+.n-frame-pair figcaption {font-size:13px; padding:9px 12px}
+.n-entry-frames details {margin:12px 0; font-size:12px}
+.n-entry-frames details summary {cursor:pointer}
+.n-entry-frames code {display:block; overflow-wrap:anywhere; white-space:normal; margin:5px 0}
+.n-entry-frames > a {font-size:13px; font-weight:600; color:var(--green)}
+@media(max-width:760px){
+ .n-frame-pair {grid-template-columns:minmax(0,1fr)}
+ .n-frame-fields {gap:8px}
+ .n-frame-fields label {min-width:0; width:calc(50% - 4px)}
+ .n-frame-fields select {min-width:0;width:100%}
+ .n-frame-fields .n-actions button {flex:1 1 auto;font-size:12px;padding:7px 6px}
+}
